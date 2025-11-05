@@ -19,7 +19,7 @@ ChartJS.register(
   CategoryScale, LinearScale, BarElement
 );
 
-const API_URL = "http://127.0.0.1:8000/analizar/";
+const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 interface Sentimientos {
   Positivo: number;
@@ -78,7 +78,7 @@ function App() {
     setFilter('Todos');
 
     try {
-      const response = await axios.get<ApiResponse>(API_URL, {
+      const response = await axios.get<ApiResponse>(`${API_URL}/analizar/`, {
         params: { video_id: videoId }
       });
 
@@ -145,8 +145,8 @@ function App() {
 
   const estadisticas = calcularEstadisticas();
 
-  const filteredComments = filter === 'Todos' 
-    ? listaComentarios 
+  const filteredComments = filter === 'Todos'
+    ? listaComentarios
     : listaComentarios.filter(comment => comment.sentimiento === filter);
 
   const hasResults = sentimientos && chartData;
@@ -161,7 +161,7 @@ function App() {
           </p>
           <div className="input-group">
             <input
-              type="text" 
+              type="text"
               value={videoId}
               onChange={(e) => setVideoId(e.target.value)}
               placeholder="Pega el ID del video de YouTube"
@@ -205,10 +205,10 @@ function App() {
                 <h2>{videoInfo.title || 'Título no disponible'}</h2>
                 <p className="video-channel">📺 {videoInfo.channel || 'Canal no disponible'}</p>
                 {videoInfo.published_at && (
-                  <p className="video-date">📅 {new Date(videoInfo.published_at).toLocaleDateString('es-ES', { 
-                    year: 'numeric', 
-                    month: 'long', 
-                    day: 'numeric' 
+                  <p className="video-date">📅 {new Date(videoInfo.published_at).toLocaleDateString('es-ES', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric'
                   })}</p>
                 )}
               </div>
@@ -284,27 +284,27 @@ function App() {
           <div className="comments-widget">
             <div className="comments-header">
               <h3>Comentarios Analizados ({filteredComments.length})</h3>
-              
+
               <div className="sentiment-filters">
-                <button 
+                <button
                   className={`filter-btn ${filter === 'Todos' ? 'active' : ''}`}
                   onClick={() => setFilter('Todos')}
                 >
                   Todos
                 </button>
-                <button 
+                <button
                   className={`filter-btn positivo ${filter === 'Positivo' ? 'active' : ''}`}
                   onClick={() => setFilter('Positivo')}
                 >
                   😊 Positivos
                 </button>
-                <button 
+                <button
                   className={`filter-btn neutral ${filter === 'Neutral' ? 'active' : ''}`}
                   onClick={() => setFilter('Neutral')}
                 >
                   😐 Neutrales
                 </button>
-                <button 
+                <button
                   className={`filter-btn negativo ${filter === 'Negativo' ? 'active' : ''}`}
                   onClick={() => setFilter('Negativo')}
                 >
