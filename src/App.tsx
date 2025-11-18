@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { Pie, Bar } from 'react-chartjs-2';
+import tiktokLogo from './assets/tiktok.png';
 import {
   Chart as ChartJS,
   ArcElement,
@@ -19,8 +20,11 @@ ChartJS.register(
   CategoryScale, LinearScale, BarElement
 );
 
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+// --- 1. LEEMOS LAS VARIABLES DE ENTORNO ---
+const API_YOUTUBE = import.meta.env.VITE_API_URL_YOUTUBE;
+const API_TIKTOK = import.meta.env.VITE_API_URL_TIKTOK;
 
+// --- INTERFACES ---
 interface Sentimientos {
   Positivo: number;
   Neutral: number;
@@ -40,34 +44,41 @@ interface VideoInfo {
 }
 
 interface ApiResponse {
-  video_id: string;
+  video_id?: string;
+  video_url?: string;
   total_comentarios: number;
   sentimientos: Sentimientos;
   lista_comentarios: ClassifiedComment[];
-  video_info?: VideoInfo;
+  video_info?: VideoInfo; // Opcional porque TikTok quizás no lo envía
 }
 
 type ChartType = 'pie' | 'bar';
 type FilterType = 'Todos' | 'Positivo' | 'Neutral' | 'Negativo';
 
 function App() {
-  const [videoId, setVideoId] = useState<string>("iJ1rzW9JN_Y");
+  // Usamos 'inputLink' para recibir cualquier URL
+  const [inputLink, setInputLink] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
+  // Estados de datos
   const [sentimientos, setSentimientos] = useState<Sentimientos | null>(null);
   const [totalComentarios, setTotalComentarios] = useState<number>(0);
   const [videoInfo, setVideoInfo] = useState<VideoInfo | null>(null);
   const [chartData, setChartData] = useState<ChartData<'pie' | 'bar'> | null>(null);
   const [listaComentarios, setListaComentarios] = useState<ClassifiedComment[]>([]);
+
+  // Estados de UI
   const [chartType, setChartType] = useState<ChartType>('pie');
   const [filter, setFilter] = useState<FilterType>('Todos');
+  const [platform, setPlatform] = useState<'youtube' | 'tiktok' | null>(null);
 
   const handleAnalyze = async () => {
-    if (!videoId) {
-      setError("Por favor, introduce un ID de video.");
+    if (!inputLink) {
+      setError("Por favor, pega el enlace del video.");
       return;
     }
+
     setLoading(true);
     setError("");
     setChartData(null);
@@ -76,18 +87,68 @@ function App() {
     setVideoInfo(null);
     setTotalComentarios(0);
     setFilter('Todos');
+    setPlatform(null);
 
     try {
-      const response = await axios.get<ApiResponse>(`${API_URL}/analizar/`, {
-        params: { video_id: videoId }
-      });
+      let response;
+      let detectedPlatform: 'youtube' | 'tiktok' | null = null;
 
+      // --- LÓGICA DE ENRUTAMIENTO ---
+
+      // CASO A: ES YOUTUBE 🟥
+      if (inputLink.includes("youtube.com") || inputLink.includes("youtu.be")) {
+        detectedPlatform = 'youtube';
+        // Regex para sacar el ID
+        const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
+        const match = inputLink.match(regExp);
+        const youtubeId = (match && match[2].length === 11) ? match[2] : null;
+
+        if (!youtubeId) throw new Error("Enlace de YouTube inválido.");
+
+        // Llamamos al Backend 1 (IA Propia)
+        response = await axios.get<ApiResponse>(`${API_YOUTUBE}/analizar/`, {
+          params: { video_id: youtubeId }
+        });
+      }
+
+      // CASO B: ES TIKTOK ⬛
+      else if (inputLink.includes("tiktok.com")) {
+        detectedPlatform = 'tiktok';
+        // Limpiamos URL
+        const cleanUrl = inputLink.split("?")[0];
+
+        // Llamamos al Backend 2 (Vader + RapidAPI)
+        response = await axios.get<ApiResponse>(`${API_TIKTOK}/analizar-tiktok/`, {
+          params: { video_url: cleanUrl }
+        });
+      }
+
+      else {
+        throw new Error("Plataforma no soportada. Usa YouTube o TikTok.");
+      }
+
+      setPlatform(detectedPlatform);
       const data = response.data;
+
+      // --- GUARDAR DATOS ---
       setSentimientos(data.sentimientos);
       setTotalComentarios(data.total_comentarios);
       setListaComentarios(data.lista_comentarios);
-      setVideoInfo(data.video_info || null);
 
+      // --- MANEJO DE VIDEO INFO ---
+      if (data.video_info) {
+        // Si el backend manda info (YouTube), la usamos
+        setVideoInfo(data.video_info);
+      } else if (detectedPlatform === 'tiktok') {
+        // Si es TikTok (el backend no manda info visual), ponemos algo genérico
+        setVideoInfo({
+          title: "Video de TikTok",
+          channel: "Usuario de TikTok",
+          thumbnail: tiktokLogo, 
+        });
+      }
+
+      // --- CONFIGURAR GRÁFICO ---
       const chartJsData: ChartData<'pie' | 'bar'> = {
         labels: ['Positivo', 'Neutral', 'Negativo'],
         datasets: [{
@@ -108,43 +169,45 @@ function App() {
       };
       setChartData(chartJsData);
 
-    } catch (err) {
+    } catch (err: any) {
       if (axios.isAxiosError(err)) {
-        setError(err.response?.data?.detail || "Error al analizar.");
+        setError(err.response?.data?.detail || "Error al conectar con el servidor.");
       } else {
-        setError("Ocurrió un error inesperado.");
+        setError(err.message || "Ocurrió un error inesperado.");
       }
+      console.error(err);
     } finally {
       setLoading(false);
     }
   };
 
-  // Calcular porcentajes y sentimiento predominante
+  // Cálculos estadísticos
   const calcularEstadisticas = () => {
     if (!sentimientos || totalComentarios === 0) return null;
 
-    const porcentajes = {
-      Positivo: ((sentimientos.Positivo / totalComentarios) * 100).toFixed(1),
-      Neutral: ((sentimientos.Neutral / totalComentarios) * 100).toFixed(1),
-      Negativo: ((sentimientos.Negativo / totalComentarios) * 100).toFixed(1)
-    };
-
-    // Calcular score general (-100 a +100)
     const score = Math.round(
       ((sentimientos.Positivo - sentimientos.Negativo) / totalComentarios) * 100
     );
 
-    // Determinar sentimiento predominante
     const max = Math.max(sentimientos.Positivo, sentimientos.Neutral, sentimientos.Negativo);
     let predominante: 'Positivo' | 'Neutral' | 'Negativo' = 'Neutral';
     if (max === sentimientos.Positivo) predominante = 'Positivo';
     else if (max === sentimientos.Negativo) predominante = 'Negativo';
 
-    return { porcentajes, score, predominante };
+    return {
+      porcentajes: {
+        Positivo: ((sentimientos.Positivo / totalComentarios) * 100).toFixed(1),
+        Neutral: ((sentimientos.Neutral / totalComentarios) * 100).toFixed(1),
+        Negativo: ((sentimientos.Negativo / totalComentarios) * 100).toFixed(1)
+      },
+      score,
+      predominante
+    };
   };
 
   const estadisticas = calcularEstadisticas();
 
+  // Filtrado de comentarios
   const filteredComments = filter === 'Todos'
     ? listaComentarios
     : listaComentarios.filter(comment => comment.sentimiento === filter);
@@ -157,14 +220,14 @@ function App() {
         <div className="header-content">
           <h1>Dashboard de Análisis de Sentimientos</h1>
           <p className="subtitle">
-            Analiza el sentimiento de los comentarios de YouTube
+            Analiza comentarios de <span style={{ color: '#ff0050', fontWeight: 'bold' }}>YouTube</span> y <span style={{ color: '#00f2ea', fontWeight: 'bold' }}>TikTok</span> con IA
           </p>
           <div className="input-group">
             <input
               type="text"
-              value={videoId}
-              onChange={(e) => setVideoId(e.target.value)}
-              placeholder="Pega el ID del video de YouTube"
+              value={inputLink}
+              onChange={(e) => setInputLink(e.target.value)}
+              placeholder="Pega el enlace del video aquí..."
               disabled={loading}
             />
             <button onClick={handleAnalyze} disabled={loading}>
@@ -177,16 +240,13 @@ function App() {
           {!hasResults && (
             <div className="feature-icons">
               <div className="feature-icon">
-                <div className="feature-icon-circle">😊</div>
-                <span>Positivos</span>
+                <div className="feature-icon-circle">😊</div><span>Positivos</span>
               </div>
               <div className="feature-icon">
-                <div className="feature-icon-circle">😐</div>
-                <span>Neutrales</span>
+                <div className="feature-icon-circle">😐</div><span>Neutrales</span>
               </div>
               <div className="feature-icon">
-                <div className="feature-icon-circle">😞</div>
-                <span>Negativos</span>
+                <div className="feature-icon-circle">😞</div><span>Negativos</span>
               </div>
             </div>
           )}
@@ -195,7 +255,8 @@ function App() {
 
       {hasResults && (
         <main className="dashboard-grid">
-          {/* Información del Video */}
+
+          {/* Video Info */}
           {videoInfo && (
             <div className="video-info-card">
               {videoInfo.thumbnail && (
@@ -203,46 +264,44 @@ function App() {
               )}
               <div className="video-details">
                 <h2>{videoInfo.title || 'Título no disponible'}</h2>
-                <p className="video-channel">📺 {videoInfo.channel || 'Canal no disponible'}</p>
+                <p className="video-channel">
+                  {platform === 'youtube' ? '📺' : '🎵'} {videoInfo.channel || 'Usuario'}
+                </p>
                 {videoInfo.published_at && (
-                  <p className="video-date">📅 {new Date(videoInfo.published_at).toLocaleDateString('es-ES', {
-                    year: 'numeric',
-                    month: 'long',
-                    day: 'numeric'
-                  })}</p>
+                  <p className="video-date">📅 {new Date(videoInfo.published_at).toLocaleDateString()}</p>
                 )}
               </div>
             </div>
           )}
 
-          {/* Tarjetas de KPI con Porcentajes */}
+          {/* KPIs */}
           <div className="kpi-card positivo">
             <h3>Positivos</h3>
-            <p>{sentimientos.Positivo}</p>
+            <p>{sentimientos?.Positivo}</p>
             {estadisticas && <span className="kpi-percentage">{estadisticas.porcentajes.Positivo}%</span>}
           </div>
           <div className="kpi-card neutral">
             <h3>Neutrales</h3>
-            <p>{sentimientos.Neutral}</p>
+            <p>{sentimientos?.Neutral}</p>
             {estadisticas && <span className="kpi-percentage">{estadisticas.porcentajes.Neutral}%</span>}
           </div>
           <div className="kpi-card negativo">
             <h3>Negativos</h3>
-            <p>{sentimientos.Negativo}</p>
+            <p>{sentimientos?.Negativo}</p>
             {estadisticas && <span className="kpi-percentage">{estadisticas.porcentajes.Negativo}%</span>}
           </div>
 
-          {/* Tarjeta de Estadísticas Generales */}
+          {/* Estadísticas Generales */}
           {estadisticas && (
             <div className="stats-card">
               <h3>📊 Estadísticas Generales</h3>
               <div className="stats-grid">
                 <div className="stat-item">
-                  <span className="stat-label">Total Comentarios</span>
+                  <span className="stat-label">Total</span>
                   <span className="stat-value">{totalComentarios}</span>
                 </div>
                 <div className="stat-item">
-                  <span className="stat-label">Sentimiento General</span>
+                  <span className="stat-label">Score</span>
                   <span className={`stat-value score-${estadisticas.score >= 0 ? 'positive' : 'negative'}`}>
                     {estadisticas.score > 0 ? '+' : ''}{estadisticas.score}
                   </span>
@@ -267,52 +326,24 @@ function App() {
             </div>
             <div className="chart-container">
               {chartType === 'pie' ? (
-                <Pie
-                  data={chartData as ChartData<'pie'>}
-                  options={chartOptions('pie')}
-                />
+                <Pie data={chartData as ChartData<'pie'>} options={chartOptions('pie')} />
               ) : (
-                <Bar
-                  data={chartData as ChartData<'bar'>}
-                  options={chartOptions('bar')}
-                />
+                <Bar data={chartData as ChartData<'bar'>} options={chartOptions('bar')} />
               )}
             </div>
           </div>
 
-          {/* Lista de Comentarios con Filtros */}
+          {/* Comentarios */}
           <div className="comments-widget">
             <div className="comments-header">
-              <h3>Comentarios Analizados ({filteredComments.length})</h3>
-
+              <h3>Comentarios ({filteredComments.length})</h3>
               <div className="sentiment-filters">
-                <button
-                  className={`filter-btn ${filter === 'Todos' ? 'active' : ''}`}
-                  onClick={() => setFilter('Todos')}
-                >
-                  Todos
-                </button>
-                <button
-                  className={`filter-btn positivo ${filter === 'Positivo' ? 'active' : ''}`}
-                  onClick={() => setFilter('Positivo')}
-                >
-                  😊 Positivos
-                </button>
-                <button
-                  className={`filter-btn neutral ${filter === 'Neutral' ? 'active' : ''}`}
-                  onClick={() => setFilter('Neutral')}
-                >
-                  😐 Neutrales
-                </button>
-                <button
-                  className={`filter-btn negativo ${filter === 'Negativo' ? 'active' : ''}`}
-                  onClick={() => setFilter('Negativo')}
-                >
-                  😞 Negativos
-                </button>
+                <button className={`filter-btn ${filter === 'Todos' ? 'active' : ''}`} onClick={() => setFilter('Todos')}>Todos</button>
+                <button className={`filter-btn positivo ${filter === 'Positivo' ? 'active' : ''}`} onClick={() => setFilter('Positivo')}>Positivos</button>
+                <button className={`filter-btn neutral ${filter === 'Neutral' ? 'active' : ''}`} onClick={() => setFilter('Neutral')}>Neutrales</button>
+                <button className={`filter-btn negativo ${filter === 'Negativo' ? 'active' : ''}`} onClick={() => setFilter('Negativo')}>Negativos</button>
               </div>
             </div>
-
             <ul className="comments-container">
               {filteredComments.length > 0 ? (
                 filteredComments.map((comment, index) => (
@@ -322,12 +353,11 @@ function App() {
                   </li>
                 ))
               ) : (
-                <div className="no-comments">
-                  <p>No hay comentarios con este filtro</p>
-                </div>
+                <div className="no-comments"><p>No hay comentarios.</p></div>
               )}
             </ul>
           </div>
+
         </main>
       )}
     </div>
@@ -338,21 +368,10 @@ const chartOptions = (type: ChartType) => ({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
-    title: {
-      display: true, text: 'Resultados del Análisis', color: 'white', font: { size: 18 }
-    },
-    legend: {
-      position: (type === 'pie' ? 'top' : 'bottom') as 'top' | 'bottom',
-      labels: { color: 'white' }
-    }
+    title: { display: true, text: 'Resultados', color: 'white', font: { size: 18 } },
+    legend: { labels: { color: 'white' } }
   },
-  scales: (type === 'bar' ? {
-    x: { ticks: { color: 'white' } },
-    y: { ticks: { color: 'white' } }
-  } : {
-    x: { display: false },
-    y: { display: false }
-  })
+  scales: (type === 'bar' ? { x: { ticks: { color: 'white' } }, y: { ticks: { color: 'white' } } } : { x: { display: false }, y: { display: false } })
 });
 
 export default App;
