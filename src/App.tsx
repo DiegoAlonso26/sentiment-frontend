@@ -366,7 +366,7 @@ function App() {
 
 const chartOptions = (type: ChartType) => ({
   responsive: true,
-  maintainAspectRatio: false,
+  maintainAspectRatio: type === 'bar' ? false : true, // Pie mantiene su forma circular, Bar llena el espacio
   plugins: {
     title: { 
       display: true, 
