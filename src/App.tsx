@@ -368,10 +368,38 @@ const chartOptions = (type: ChartType) => ({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
-    title: { display: true, text: 'Resultados', color: 'white', font: { size: 18 } },
-    legend: { labels: { color: 'white' } }
+    title: { 
+      display: true, 
+      text: 'Distribución de Sentimientos', 
+      color: 'white', 
+      font: { size: 18, weight: 'bold' as const },
+      padding: { bottom: 20 }
+    },
+    legend: { 
+      position: 'bottom' as const,
+      labels: { color: 'white', padding: 20, font: { size: 12 } } 
+    },
+    tooltip: {
+      backgroundColor: 'rgba(0, 0, 0, 0.8)',
+      titleFont: { size: 14 },
+      bodyFont: { size: 14 },
+      padding: 12,
+      cornerRadius: 8
+    }
   },
-  scales: (type === 'bar' ? { x: { ticks: { color: 'white' } }, y: { ticks: { color: 'white' } } } : { x: { display: false }, y: { display: false } })
+  scales: (type === 'bar' ? { 
+    x: { 
+      ticks: { color: 'rgba(255, 255, 255, 0.8)', font: { size: 12 } },
+      grid: { display: false }
+    }, 
+    y: { 
+      ticks: { color: 'rgba(255, 255, 255, 0.8)', font: { size: 12 } },
+      grid: { color: 'rgba(255, 255, 255, 0.1)' }
+    } 
+  } : { 
+    x: { display: false }, 
+    y: { display: false } 
+  })
 });
 
 export default App;
